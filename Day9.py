@@ -1,7 +1,10 @@
-import pygame, sys
+import pygame, sys, json
 
 with open("input.txt", "r") as file:
     lines = [line.rstrip() for line in file]
+
+with open("Day9Code.json", "r") as file:
+    saveCode = file.read()
 
 WIDTH = len(lines[0])
 HEIGHT = len(lines)
@@ -108,7 +111,7 @@ FULL_W, FULL_H = WIDTH * SIZE, HEIGHT * SIZE
 
 # Cap the actual window size so it fits on your monitor (adjust 1000x800 as needed)
 WIN_W = min(FULL_W, 1000)
-WIN_H = min(FULL_H, 800)
+WIN_H = min(FULL_H, 600)
 
 screen = pygame.display.set_mode((WIN_W, WIN_H))
 canvas = pygame.Surface((FULL_W, FULL_H)) # Full-sized grid surface
@@ -120,22 +123,87 @@ BLACK = (0, 0, 0)
 GRAY = (200, 200, 200)
 DARK_GRAY = (120, 120, 120)
 RED = (220, 50, 50)
+GREEN = (50, 150, 50)
+LIGHTGREEN = (200, 255, 200)
 THICKNESS = 3
 font = pygame.font.SysFont(None, 32)
 square = (-1, -1)
 dragged = []
-pieces = {}
+if saveCode!="":
+    pieces = {tuple(k): v for k, v in json.loads(saveCode)}
+else:
+    pieces = {}
 
 scroll_x, scroll_y = 0, 0
 SCROLL_SPEED = SIZE * 2  # Scrolls 2 grid cells per wheel tick
 
 clock = pygame.time.Clock()
 
-while True:
+connected = set()
+def addToConnected(pos, direction=4):
+    stack = [(pos, direction)]
+    while stack:
+        pos, direction = stack.pop()
+        if pos in connected: continue
+        if pos not in connections or pos in walls: continue
+        shape = pieces[pos] if pos in pieces else getShape(pos)
+        if shape == 0: continue
+        if direction == 0 and shape not in (2, 4, 6): continue
+        if direction == 1 and shape not in (1, 3, 4): continue
+        if direction == 2 and shape not in (2, 3, 5): continue
+        if direction == 3 and shape not in (1, 5, 6): continue
+        connected.add(pos)
+        x, y = pos
+        if shape in (1, 5, 6):
+            stack.append(((x, y-1), 1))
+        if shape in (1, 3, 4):
+            stack.append(((x, y+1), 3))
+        if shape in (2, 4, 6):
+            stack.append(((x-1, y), 2))
+        if shape in (2, 3, 5):
+            stack.append(((x+1, y), 0)) 
+
+goal = WIDTH*HEIGHT - "".join(lines).count("#")
+
+ended = False
+
+space_pressed = False
+
+piecesNeeded = sum(
+    1 for node in connections
+    if node not in walls and getShape(node) == 0
+)
+
+previousPieces = None
+
+while not ended:
+    if pieces != previousPieces:
+        connected.clear()
+        addToConnected((0, 0))
+        previousPieces = pieces.copy()
+
+    placementProgress = 100 * len(pieces) / piecesNeeded if piecesNeeded else 100
+    connectionProgress = 100 * len(connected) / goal if goal else 100
+
+    pygame.display.set_caption(
+        f"AoC 2026 Day 9 Part 2 | "
+        f"Placed: {len(pieces)}/{piecesNeeded} ({placementProgress:.1f}%) | "
+        f"Connected: {len(connected)}/{goal} ({connectionProgress:.1f}%)"
+    )
+
     for event in pygame.event.get():
         if event.type == pygame.QUIT:
             pygame.quit()
-            sys.exit()
+            ended = True
+            break
+        elif event.type == pygame.KEYDOWN:
+            if event.key == pygame.K_r:
+                pieces = {}
+            elif event.key == pygame.K_SPACE:
+                space_pressed = True
+        elif event.type == pygame.KEYUP:
+            if event.key == pygame.K_SPACE:
+                space_pressed = False
         elif event.type == pygame.MOUSEWHEEL:
             keys = pygame.key.get_pressed()
             # Hold Shift to scroll horizontally, otherwise scroll vertically
@@ -144,6 +212,9 @@ while True:
             else:
                 scroll_y -= event.y * SCROLL_SPEED
                 scroll_x += event.x * SCROLL_SPEED # Supports trackpad horizontal swipe
+
+    if len(connected)==goal and not space_pressed: continue
+    if ended: break
 
     # Clamp scrolling so you can't scroll past the grid edges
     scroll_x = max(0, min(scroll_x, max(0, FULL_W - WIN_W)))
@@ -167,9 +238,15 @@ while True:
             elif shape == 0 and (x, y) == square:
                 pygame.draw.rect(canvas, GRAY, (x*SIZE, y*SIZE, SIZE, SIZE))
 
+            if (x, y) in connected:
+                edgeColor = GREEN
+                pygame.draw.rect(canvas, LIGHTGREEN, (x*SIZE, y*SIZE, SIZE, SIZE))
+                pygame.draw.rect(canvas, GRAY, (x*SIZE, y*SIZE, SIZE, SIZE), 1)
+
             if (x, y) in pieces:
                 edgeColor = RED
                 shape = pieces[(x, y)]
+
             
             if shape == 1:
                 pygame.draw.line(canvas, edgeColor, ((x+0.5)*SIZE, y*SIZE), ((x+0.5)*SIZE, (y+1)*SIZE), THICKNESS)
@@ -198,6 +275,7 @@ while True:
                 del dragged[3]
             if len(dragged) == 3: # 0 .   1 │    2 ─    3 ┌    4 ┐    5 └    6 ┘ 
                 if getShape(dragged[1]) != 0: continue
+                if dragged[1] in walls: continue
 
                 dx1 = dragged[2][0] - dragged[1][0]
                 dy1 = dragged[2][1] - dragged[1][1]
@@ -236,3 +314,14 @@ while True:
     # 5. Update display
     pygame.display.flip()
     clock.tick(60)
+
+total = 0
+for y, row in enumerate(lines):
+    for x, c in enumerate(row):
+        baseCost = costs[getShape((x,y))] if (x,y) not in pieces else costs[pieces[(x,y)]]
+        cost = baseCost * ((y+1)+x*1000)
+        total += cost
+
+print("Part 2:",total)
+with open("Day9Code.json", "w", encoding="utf-8") as file:
+    json.dump(list(pieces.items()), file, indent=4)
